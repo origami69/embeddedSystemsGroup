@@ -200,7 +200,7 @@ project-root/
 │    ├── gui.c
 │    ├── gui.h
 │    └── Makefile
-├──README.md
+└── README.md
 ```
 
 | File | Description |
@@ -210,3 +210,9 @@ project-root/
 | `gui.h` | Frontend function declarations and backend integration interface |
 | `Makefile` | Application build configuration |
 | `README.md` | Project documentation |
+
+REQUIREMENTS:
+
+GTK - https://www.gtk.org/docs/installations/windows/
+
+NPCAP: https://npcap.com/#download
