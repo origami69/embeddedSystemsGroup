@@ -1,5 +1,17 @@
 # 3-Way Ethernet Switch
 
+### STM32F401 stm32cube setup:
+
+Install and apply patch:
+
+https://www.st.com/en/embedded-software/stm32cubef4.html
+
+Now you have to link this by including the CMSIS in the MCU/MPU GCC COMPILER and putting the address to these two includes
+
+C:\ST\STM32CubeIDE_2.3.0\stm32cubef4-v1-28-3\STM32Cube_FW_F4_V1.28.0\Drivers\CMSIS\Include
+
+C:\ST\STM32CubeIDE_2.3.0\stm32cubef4-v1-28-3\STM32Cube_FW_F4_V1.28.0\Drivers\CMSIS\Device\ST\STM32F4xx\Include
+
 ## CS435: Embedded Systems
 
 ### Project Overview
