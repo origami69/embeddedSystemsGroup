@@ -53,3 +53,46 @@ dkms.conf
 
 # debug information files
 *.dwo
+
+# Build outputs
+Debug/
+Release/
+build/
+cmake-build-*/
+
+# Object and executable files
+*.o
+*.a
+*.elf
+*.hex
+*.bin
+*.map
+*.list
+*.lst
+
+# Dependency files
+*.d
+
+# STM32CubeIDE workspace metadata
+.metadata/
+.settings/
+*.launch
+
+# Eclipse metadata (personal workspace settings)
+*.log
+*.tmp
+
+# STM32CubeMX generated temporary files
+*.bak
+*.swp
+*.swo
+
+# IDE and editor files
+.vscode/
+.idea/
+*.code-workspace
+
+# OS generated files
+.DS_Store
+Thumbs.db
+desktop.ini
