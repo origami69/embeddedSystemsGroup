@@ -6,7 +6,7 @@ Install and apply patch:
 
 https://www.st.com/en/embedded-software/stm32cubef4.html
 
-Now you have to link this by including the CMSIS in the MCU/MPU GCC COMPILER and putting the address to these two includes
+Now you have to link this by including the CMSIS in the MCU/MPU GCC COMPILER and adding to the include path these two or wherever you downloaded
 
 C:\ST\STM32CubeIDE_2.3.0\stm32cubef4-v1-28-3\STM32Cube_FW_F4_V1.28.0\Drivers\CMSIS\Include
 
