@@ -203,6 +203,22 @@ Active devices are identified by an active status indicator in the sidebar. Disc
 
 When an inactive device reconnects, message transmission becomes available again and its existing conversation history is preserved.
 
+#### 7. Raw Ethernet Test Tool (libpcap)
+
+`ethertest` sends and receives raw Ethernet frames using libpcap (Npcap on Windows). Frames use EtherType `0x88B5` (IEEE local experimental) with a 2-byte payload length before the payload.
+
+libpcap ships with macOS. On Linux install `libpcap-dev` (Ubuntu) or `libpcap-devel` (Fedora). On Windows install the Npcap runtime and SDK. `tcpdump` is useful for checking traffic.
+
+```bash
+make ethertest
+./ethertest list                                   # interfaces and their MACs
+./ethertest recv en0                               # print incoming 0x88B5 frames
+./ethertest send en0 FF:FF:FF:FF:FF:FF "hello" 3   # broadcast 3 frames
+sudo tcpdump -i en0 -e -XX 'ether proto 0x88b5'    # independent check
+```
+
+On macOS you need read/write access to `/dev/bpf*` (membership in the `access_bpf` group, which Wireshark sets up) or `sudo`. On Linux run with `sudo` or `sudo setcap cap_net_raw,cap_net_admin=eip ./ethertest`.
+
 ### Project Structure
 
 ```text
@@ -211,6 +227,9 @@ project-root/
 │    ├── main.c
 │    ├── gui.c
 │    ├── gui.h
+│    ├── ether.c
+│    ├── ether.h
+│    ├── ethertest.c
 │    └── Makefile
 └── README.md
 ```
@@ -220,6 +239,8 @@ project-root/
 | `main.c` | Application initialization and operating mode selection |
 | `gui.c` | Graphical interface, device management, conversation histories, and test controls |
 | `gui.h` | Frontend function declarations and backend integration interface |
+| `ether.c` / `ether.h` | Raw Ethernet send/receive over libpcap |
+| `ethertest.c` | Command-line tool for testing raw Ethernet frames |
 | `Makefile` | Application build configuration |
 | `README.md` | Project documentation |
 

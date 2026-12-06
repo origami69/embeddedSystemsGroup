@@ -96,3 +96,7 @@ cmake-build-*/
 .DS_Store
 Thumbs.db
 desktop.ini
+
+# Desktop build outputs
+Desktop/messenger
+Desktop/ethertest
