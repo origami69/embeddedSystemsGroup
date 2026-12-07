@@ -78,7 +78,7 @@ static void refresh(Gui *g)
     gboolean active = p && p->active;
     gboolean writable = active && g->send;
     gtk_label_set_text(GTK_LABEL(g->heading),p ? p->name : "Select a conversation");
-    char *s = p ? g_strdup_printf("%s  •  %s",p->mac,active ? "Connected" : "Disconnected") : g_strdup("Waiting for devices from the relay");
+    char *s = p ? g_strdup_printf("%s  •  %s",p->mac,active ? "Connected" : "Disconnected") : g_strdup("Waiting for Ethernet peers");
     gtk_label_set_text(GTK_LABEL(g->detail),s); g_free(s);
     gtk_widget_set_sensitive(g->entry,writable);
     gtk_widget_set_sensitive(g->send_button,writable && *gtk_editable_get_text(GTK_EDITABLE(g->entry)));
@@ -146,7 +146,7 @@ gboolean gui_update_devices(Gui *g, const Device *devices, gsize count)
         while (g_hash_table_iter_next(&iter,NULL,&value)) update_row(value);
         if (!g->selected && first) gtk_list_box_select_row(GTK_LIST_BOX(g->sidebar),GTK_LIST_BOX_ROW(first->row));
         refresh(g);
-        char *s=g_strdup_printf("%s | %u active peers | %u known peers","Device snapshot received",remote,g_hash_table_size(g->peers));
+        char *s=g_strdup_printf("%s | %u active peers | %u known peers","Ethernet discovery updated",remote,g_hash_table_size(g->peers));
         gui_set_status(g,s); g_free(s);
     }
     for (gsize i=0;i<count;i++) g_free(macs[i]);
@@ -256,7 +256,7 @@ Gui *gui_new(GtkApplication *app,const char *name,const char *mac,GuiSendFunc se
     g->entry=gtk_entry_new(); gtk_widget_set_hexpand(g->entry,TRUE); gtk_box_append(GTK_BOX(compose),g->entry);
     g->send_button=gtk_button_new_with_label("Send"); gtk_widget_add_css_class(g->send_button,"suggested-action"); gtk_box_append(GTK_BOX(compose),g->send_button);
     gtk_box_append(GTK_BOX(root),gtk_separator_new(GTK_ORIENTATION_HORIZONTAL));
-    g->status=label("Waiting for relay — backend not connected"); margins(g->status,12); gtk_widget_add_css_class(g->status,"dim-label"); gtk_box_append(GTK_BOX(root),g->status);
+    g->status=label("Waiting for Ethernet connection"); margins(g->status,12); gtk_widget_add_css_class(g->status,"dim-label"); gtk_box_append(GTK_BOX(root),g->status);
     g_signal_connect(g->sidebar,"row-selected",G_CALLBACK(selection_changed),g); g_signal_connect(g->entry,"changed",G_CALLBACK(entry_changed),g); g_signal_connect(g->entry,"activate",G_CALLBACK(entry_activate),g); g_signal_connect(g->send_button,"clicked",G_CALLBACK(send_clicked),g);
     refresh(g);
     return g;

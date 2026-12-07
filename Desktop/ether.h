@@ -29,9 +29,13 @@ int ether_list_interfaces(char errbuf[ETHER_ERRBUF_SIZE]);
 
 /* Open a network interface (like "en0") for sending and receiving.
  * src_mac: your MAC address, or NULL to look it up automatically
- *          (automatic lookup works on macOS/Linux only).
+ *          (automatic lookup works on macOS/Linux/Windows).
  * Returns NULL on failure and puts the reason in errbuf. */
 EtherHandle *ether_open(const char *ifname, const uint8_t *src_mac, char errbuf[ETHER_ERRBUF_SIZE]);
+
+EtherHandle *ether_open_mac(const uint8_t mac[6], char errbuf[ETHER_ERRBUF_SIZE]);
+/* Make receive polling return immediately when no packet is available. */
+int ether_nonblock(EtherHandle *h);
 
 /* Close the interface and free memory. */
 void ether_close(EtherHandle *h);
@@ -43,7 +47,7 @@ const uint8_t *ether_local_mac(const EtherHandle *h);
  * Returns 0 if it worked, -1 if it failed (call ether_error() to see why). */
 int ether_send(EtherHandle *h, const uint8_t dst[ETHER_ADDR_LEN_], const void *payload, size_t len);
 
-/* Wait up to about 100 ms for one packet.
+/* Read one packet (immediate when ether_nonblock has been enabled).
  * Copies the message into buf and the sender/receiver MACs into src/dst.
  * Returns:  message length (0 or more) if a packet arrived
  *           -2 if nothing arrived in time (just call it again)

@@ -1,4 +1,8 @@
 /* Raw Ethernet send/receive using libpcap (or Npcap on Windows). See ether.h. */
+#ifdef _WIN32
+#include <winsock2.h>
+#include <iphlpapi.h>
+#endif
 #include "ether.h"
 #include <pcap.h>
 #include <stdio.h>
@@ -69,8 +73,20 @@ static int lookup_mac(const char *ifname, uint8_t out[ETHER_ADDR_LEN_])
     }
     freeifaddrs(list);
     return found;
+#elif defined(_WIN32)
+    ULONG size=0;
+    if (GetAdaptersAddresses(AF_UNSPEC,0,NULL,NULL,&size)!=ERROR_BUFFER_OVERFLOW) return -1;
+    IP_ADAPTER_ADDRESSES *list=malloc(size);
+    if (!list) return -1;
+    int found=-1;
+    if (GetAdaptersAddresses(AF_UNSPEC,0,NULL,list,&size)==NO_ERROR)
+        for (IP_ADAPTER_ADDRESSES *a=list;a;a=a->Next)
+            if (a->PhysicalAddressLength==6 && strstr(ifname,a->AdapterName)) {
+                memcpy(out,a->PhysicalAddress,6); found=0; break;
+            }
+    free(list); return found;
 #else
-    /* Windows: not supported, caller must pass the MAC to ether_open() */
+    /* Unsupported platform. */
     (void)ifname; (void)out;
     return -1;
 #endif
@@ -90,6 +106,32 @@ int ether_list_interfaces(char errbuf[ETHER_ERRBUF_SIZE])
     }
     pcap_freealldevs(devs);
     return 0;
+}
+
+/* Resolve the GUI's station address to an actual pcap device name. */
+EtherHandle *ether_open_mac(const uint8_t mac[6], char errbuf[ETHER_ERRBUF_SIZE])
+{
+    pcap_if_t *devs=NULL;
+    char pe[PCAP_ERRBUF_SIZE];
+    if (pcap_findalldevs(&devs,pe)!=0) {
+        snprintf(errbuf,ETHER_ERRBUF_SIZE,"%s",pe); return NULL;
+    }
+    EtherHandle *h=NULL;
+    snprintf(errbuf,ETHER_ERRBUF_SIZE,"No capture interface matches the selected MAC address.");
+    for (pcap_if_t *d=devs;d;d=d->next) {
+        uint8_t candidate[6];
+        if (lookup_mac(d->name,candidate)==0 && !memcmp(mac,candidate,6)) {
+            h=ether_open(d->name,mac,errbuf); break;
+        }
+    }
+    pcap_freealldevs(devs); return h;
+}
+
+int ether_nonblock(EtherHandle *h)
+{
+    char pe[PCAP_ERRBUF_SIZE];
+    if (pcap_setnonblock(h->pcap,1,pe)==0) return 0;
+    snprintf(h->err,sizeof h->err,"%s",pe); return -1;
 }
 
 /* Open an interface for sending and receiving our packets. */
@@ -132,10 +174,13 @@ EtherHandle *ether_open(const char *ifname, const uint8_t *src_mac, char errbuf[
     struct bpf_program prog;
     char filter[64];
     snprintf(filter, sizeof filter, "ether proto 0x%04x", ETHER_TYPE);
-    if (pcap_compile(h->pcap, &prog, filter, 1, PCAP_NETMASK_UNKNOWN) != 0
-        || pcap_setfilter(h->pcap, &prog) != 0) {
+    if (pcap_compile(h->pcap, &prog, filter, 1, PCAP_NETMASK_UNKNOWN) != 0) {
         snprintf(errbuf, ETHER_ERRBUF_SIZE, "filter: %s", pcap_geterr(h->pcap));
         pcap_close(h->pcap); free(h); return NULL;
+    }
+    if (pcap_setfilter(h->pcap,&prog)!=0) {
+        snprintf(errbuf,ETHER_ERRBUF_SIZE,"filter: %s",pcap_geterr(h->pcap));
+        pcap_freecode(&prog); pcap_close(h->pcap); free(h); return NULL;
     }
     pcap_freecode(&prog);
     return h;
@@ -195,13 +240,13 @@ int ether_recv(EtherHandle *h, uint8_t src[ETHER_ADDR_LEN_], uint8_t dst[ETHER_A
     if (rc < 0) { snprintf(h->err, sizeof h->err, "recv: %s", pcap_geterr(h->pcap)); return -1; }
 
     /* Too short to even have a header and length, ignore it. */
-    if (hdr->caplen < ETHER_HDR_LEN_ + 2) return -2;
+    if (hdr->caplen < ETHER_HDR_LEN_ + 2 || hdr->caplen != hdr->len ||
+        data[12] != 0x88 || data[13] != 0xb5) return -2;
 
     /* Read the message length, but never copy more than we actually have. */
     size_t len = ((size_t)data[14] << 8) | data[15];
     size_t avail = hdr->caplen - ETHER_HDR_LEN_ - 2;
-    if (len > avail) len = avail;   /* length field was wrong */
-    if (len > cap) len = cap;       /* caller's buffer is too small */
+    if (len > avail || len > cap || len > ETHER_MAX_PAYLOAD) return -2;
 
     /* Copy out the MACs and the message. */
     if (dst) memcpy(dst, data, 6);
