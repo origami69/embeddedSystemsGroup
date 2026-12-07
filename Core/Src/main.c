@@ -30,12 +30,11 @@
 #define QUEUE_MAX_SIZE    16U
 #define HASHMAP_MAX_SIZE  61U
 #define MAC_ADDRESS_SIZE  6U
-#define MAX_PACKET_SIZE 1518U
+#define MAX_PACKET_SIZE 1524U
 // put into queue
 typedef struct dmaBuffer {
-	 uint16_t packet_length;
-	 uint8_t  pad[2];
-	 uint8_t  portBuffer[MAX_PACKET_SIZE];
+	_Alignas(4) uint8_t  portBuffer[MAX_PACKET_SIZE];
+	uint16_t packet_length;
 } dmaBuffer;
 
 //put this into hashmap
@@ -310,7 +309,6 @@ int main(void) {
 	  case 0:
 		  if(theState){
 			  resetMacTable();
-			  theState = 0;
 		  }
 		  switchState = 1;
 		  break;
