@@ -15,19 +15,23 @@ char *relay_mac_format(const guint8 mac[6])
 {
     return g_strdup_printf("%02X:%02X:%02X:%02X:%02X:%02X",mac[0],mac[1],mac[2],mac[3],mac[4],mac[5]);
 }
-GBytes *relay_frame(guint8 type,const guint8 dst[6],const guint8 src[6],const void *payload,gsize n)
+static gboolean valid(guint8 type,const guint8 *text,gsize n)
 {
-    if (n>RELAY_MAX_FRAME-RELAY_HEADER) return NULL;
-    guint8 *f=g_malloc(RELAY_HEADER+n);
-    memcpy(f,dst,6); memcpy(f+6,src,6); f[12]=0x88; f[13]=0xb5;
-    memcpy(f+14,"ESG1",4); f[18]=type; f[19]=(guint8)(n>>8); f[20]=(guint8)n;
-    if (n) memcpy(f+RELAY_HEADER,payload,n);
-    return g_bytes_new_take(f,RELAY_HEADER+n);
+    if (type==RELAY_BYE) return n==0;
+    gsize limit=type==RELAY_HELLO ? 63 : type==RELAY_TEXT ? RELAY_MAX_TEXT : 0;
+    return n>0 && n<=limit && text && !memchr(text,0,n) && g_utf8_validate((const char *)text,n,NULL);
 }
-gboolean relay_decode(const guint8 *f,gsize n,guint8 *type,const guint8 **payload,gsize *size)
+GBytes *relay_message(guint8 type,const char *text)
 {
-    if (n<RELAY_HEADER || n>RELAY_MAX_FRAME || f[12]!=0x88 || f[13]!=0xb5 || memcmp(f+14,"ESG1",4)) return FALSE;
-    *size=((gsize)f[19]<<8)|f[20];
-    if (*size!=n-RELAY_HEADER || f[18]<RELAY_HELLO || f[18]>RELAY_ERROR) return FALSE;
-    *type=f[18]; *payload=f+RELAY_HEADER; return TRUE;
+    gsize n=text ? strlen(text) : 0;
+    if (!valid(type,(const guint8 *)text,n)) return NULL;
+    guint8 *p=g_malloc(n+5);
+    memcpy(p,"ESG2",4); p[4]=type;
+    if (n) memcpy(p+5,text,n);
+    return g_bytes_new_take(p,n+5);
+}
+gboolean relay_decode(const guint8 *p,gsize n,guint8 *type,char **text)
+{
+    if (!p || n<5 || memcmp(p,"ESG2",4) || !valid(p[4],p+5,n-5)) return FALSE;
+    *type=p[4]; *text=g_strndup((const char *)p+5,n-5); return TRUE;
 }

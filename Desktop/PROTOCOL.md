@@ -1,61 +1,114 @@
-# Desktop and firmware protocol, version 1
+# Desktop communication through the existing firmware
 
-The frame format is implemented by `Desktop/protocol.c` and the firmware core in `Src/switch_core.c`. The desktop raw Ethernet backend and W5500 hardware adapter are unfinished. Review this contract with the board developer before physical integration.
+The current `Core/Src/main.c` implements a transparent Ethernet learning bridge.
+It learns source MAC addresses, forwards known unicast destinations, and floods
+broadcast/unknown destinations to other enabled ports. It does not parse our
+application payload or generate registration responses/device lists. Drivers
+provide STM32 and W5500 access, not an application messaging protocol.
 
-## Frame format
+All discovery and messaging below runs between desktop applications. No firmware
+changes are required for this packet format. The firmware currently defines
+`PORT_COUNT` as **2**: the desktop supports two remote peers, but the third physical
+port cannot work until firmware enables and validates it.
 
-All multibyte integers use network byte order (big endian). MAC addresses are six bytes in wire order. No C struct packing is used.
+## Wire format
 
-| Offset | Size | Field |
+Frames omit preamble/FCS; NICs/controllers handle those. Integers are big endian.
+
+| Offset | Bytes | Meaning |
 |---|---|---|
 | 0 | 6 | Destination MAC |
-| 6 | 6 | Source MAC |
+| 6 | 6 | Source computer MAC |
 | 12 | 2 | EtherType `0x88B5` |
-| 14 | 4 | Magic/version ASCII `ESG1` |
-| 18 | 1 | Message type |
-| 19 | 2 | Payload byte length |
-| 21 | variable | Payload |
+| 14 | 2 | Payload length, excluding Ethernet padding |
+| 16 | 4 | ASCII `ESG2` |
+| 20 | 1 | Desktop message type |
+| 21 | variable | UTF-8 content |
 
-Logical frames are at most 1514 bytes. Preamble and FCS are excluded. The firmware core accepts application frames padded to the Ethernet minimum of 60 bytes excluding FCS, validates the payload length, and forwards the logical application frame. The physical transmit adapter must pad short outgoing frames if the controller does not do so automatically. The desktop decoder expects logical frames; its raw Ethernet receive adapter must validate and remove padding.
+`ether.c` supplies the Ethernet header, length, and minimum-60-byte padding.
+`protocol.c` encodes/validates the payload starting at byte 16. This replaces the
+old ESG1 format and assumptions about a board-managed PEERS protocol. All GUI
+instances must use this version. Ordinary traffic remains transparent to firmware.
 
-Station MACs must be unicast and nonzero. The desktop app automatically reads the wired adapter address and computer name on Windows and macOS. It chooses the only wired adapter or the only connected wired adapter, and offers a picker when multiple candidates remain. Display names contain 1-63 UTF-8 bytes and no NUL; automatic names are shortened at a UTF-8 boundary if necessary. Text contains 1-1400 UTF-8 bytes and no NUL. The GUI trims leading/trailing whitespace when sending.
+| Type | Value | Destination | Content |
+|---|---|---|---|
+| HELLO | 1 | Broadcast FF:FF:FF:FF:FF:FF | Computer name, 1–63 UTF-8 bytes |
+| TEXT | 3 | Selected peer MAC | Text, 1–1400 UTF-8 bytes |
+| BYE | 5 | Broadcast | Empty |
 
-| Type | Value | Payload and direction |
-|---|---|---|
-| HELLO | 1 | Computer to broadcast `FF:FF:FF:FF:FF:FF`: display name |
-| PEERS | 2 | Board to each registered computer: authoritative device snapshot |
-| TEXT | 3 | Registered source to one registered destination: UTF-8 text |
-| ERROR | 4 | Board to computer: UTF-8 explanation |
+Names/text reject embedded NUL and invalid UTF-8. Unknown types, truncated payloads,
+invalid lengths, self-originated messages and frames for other computers are
+ignored. Broadcast TEXT is ignored. Ethernet padding is excluded using the length
+field. `ethertest` uses the same outer length framing but sends arbitrary strings;
+it is a low-level forwarding diagnostic, not a GUI chat client.
 
-A PEERS payload starts with a one-byte count (0-3), followed by records containing a six-byte MAC, one-byte name length, and name bytes. The core includes the receiving computer's own entry. The GUI displays at most two remote peers. Missing peers become inactive; their conversation history remains in memory.
+## Discovery and lifetime
 
-The board's application control frames use source MAC `02:00:00:00:00:FE`. Each port supports one registered application identity. The core rejects duplicate identities and messages claiming another registered source address. Repeating HELLO with the same identity can update its display name. An unavailable destination produces ERROR. There is no delivery acknowledgment or retry protocol.
+Send HELLO at startup and every two seconds. HELLO identifies a peer by source
+MAC and refreshes its name and presence. At most two remote peers are active.
+Peers expire after seven seconds without HELLO or addressed TEXT; a graceful app
+exit sends a best-effort BYE. A reconnect reuses the GUI conversation by MAC;
+history remains in memory until the local app exits. A new peer normally appears
+within two seconds. There are no board registration requests or IP/DHCP requirements.
 
-## Firmware switching core
+A nonblocking capture is polled every 20 ms with at most 32 receive attempts per
+GTK iteration. All GUI callbacks and transport access run on the GTK main thread.
+Capture errors clear active peers and display an error; restart after correcting
+permissions/interface problems. Closing the GUI removes its timer and closes capture.
+Nonblocking receive follows [libpcap's documented behavior](https://man7.org/linux/man-pages/man3/pcap_setnonblock.3pcap.html).
 
-The core is plain C11 without GTK, GLib, sockets, dynamic allocation, STM32 registers, or an operating-system dependency. It has three ports, a 32-entry forwarding table, and an eight-frame queue that owns complete packet bytes. Keep the instance in static storage and check the MCU RAM/stack map when linking.
+Sending means accepted by the local capture API, not acknowledged by the receiver.
+There is no delivery retry, authentication, encryption, file transfer, or persistent
+history. Presence is a timeout estimate. A saturated or disconnected switch can
+lose packets. Unknown peers' TEXT is ignored until their HELLO has been received.
 
-Generic Ethernet traffic learns valid unicast source addresses and updates their port when they move. Known destinations go to their learned port; unknown destinations and multicast/broadcast frames flood to other live ports. Frames never reflect to their ingress port. Link-down removes that port's entries. Nonregistered entries expire after 600 seconds; a full table replaces the oldest nonregistered entry. Registered application identities stay pinned until link-down. EtherType `0x88B5` is reserved for this application protocol; other types use generic switching.
+## Build and run
 
-All API calls and callbacks run serially in the main loop. The queue is not safe for concurrent interrupt/main-loop access. Interrupts should only record pending work.
+Install GTK 4, pkg-config, a C compiler, and libpcap development files (Npcap runtime
+and SDK on Windows). On macOS the system SDK supplies libpcap; GTK/pkg-config can
+be installed using Homebrew. On Linux install GTK 4 and libpcap development packages.
 
-- `sw_init(core, transmit, context)` starts with all ports down. The transmit callback must consume or copy each frame before returning, return false on failure, and never reenter the core.
-- `sw_set_link(core, port, up)` tracks zero-based ports 0, 1, and 2. It removes learned state on link-down and sends updated snapshots when a registered peer disconnects. Port generations prevent queued data from an earlier connection being processed after reconnect.
-- `sw_tick(core, seconds)` supplies monotonic unsigned 32-bit seconds. Normal wrap is supported. Do not move the clock backwards except for natural wrap.
-- `sw_enqueue(core, ingress, frame, size)` copies and bounds-checks a frame. Queue overflow drops the newest frame. The driver must still release/acknowledge its controller receive buffer.
-- `sw_process_one(core)` processes one queued frame. Call until it returns `SW_EMPTY`. A rejected packet returns an error; the driver decides whether to drop it or reset its application session.
+```sh
+cd Desktop
+make
+make test
+./messenger
+```
 
-Statistics record received/forwarded frames, invalid packets, queue drops, stale packets, and transmit failures. A successful transmit callback means locally accepted, not delivered to the remote application. No retry is implied.
+Windows/macOS automatically choose a wired adapter or present a chooser. The backend
+maps its MAC to a capture device, including the Npcap adapter GUID on Windows.
+Linux users can select a capture device explicitly. On Windows pass Npcap SDK include
+and library directories through `PCAP_CFLAGS` and `LDFLAGS`; the Makefile links wpcap,
+Packet, iphlpapi and ws2_32. Windows/Linux builds still need platform verification.
 
-## Hardware integration still required
+```sh
+./ethertest list
+./messenger --interface en5 --name "Computer A"
+./messenger --mac 02:11:22:33:44:55 --name "Computer A"
+```
 
-`Src/main.c` initializes and processes the core alongside the existing clock, GPIO, SPI, and reset configuration. It records pending EXTI port bits but does not retrieve Ethernet data or acknowledge W5500 interrupt conditions. Its transmit callback deliberately returns false, and ports remain down until a driver reports their state.
+Replace en5 with the device shown by `ethertest list`. `--mac` alone selects a real
+adapter with that address; with `--interface`, it overrides the transmitted source
+address. Prefer the actual adapter address. Capture/injection requires OS packet
+capture permissions; opening failures appear in the application status.
 
-1. Implement/adapt the W5500 SPI driver, initialize MACRAW sockets and buffers, and verify link state. The current setup uses separate SPI1, SPI2, and SPI3 buses; check the pin assignments against actual wiring.
-2. In the main-loop service block, call `firmware_switch_link(port, up)` on link transitions and `firmware_switch_receive(port, frame, size)` for complete incoming frames. These hooks are declared in `Inc/switch_firmware.h`. Handle controller receive-buffer wrap and acknowledgment even when the core queue is full.
-3. Implement `firmware_transmit()` using the correct controller's transmit buffer and completion/error handling. Account for short-frame padding and controller-busy conditions. Never retain the frame pointer after the callback returns.
-4. Provide regular polling/wakeups for link changes without receive interrupts. Review timer accuracy and sleep behavior. Decide how to expire a registered application that exits while its Ethernet link remains up; heartbeat/session expiry is not implemented.
-5. Add the desktop raw Ethernet backend, adapter selection, capture filtering, and GTK-main-thread event dispatch using the GUI callbacks. Connect its send callback at desktop startup. Npcap is a possible Windows transport dependency but is not integrated yet.
-6. Cross-build/link in STM32CubeIDE, inspect RAM and stack usage, and verify communication on the board. Delivery acknowledgments and reliable desktop file transfer remain future work.
+There is no `--test` GUI simulation flag. `make test` uses fake transport/GUI hooks
+and exercises the actual backend without opening a capture device or display.
 
-Both CubeIDE configurations exclude `Desktop` from the MCU source build. Native compilation of the portable core does not verify the STM32 entry point, clocks, SPI timing, interrupts, or physical Ethernet behavior. The STM32 target still needs an ARM build and hardware verification.
+## Hardware acceptance checks
+
+1. Flash the existing firmware, connect two PCs to its enabled ports, and run
+   `ethertest recv <iface> --ignore-self` on one and
+   `ethertest send <iface> <other-MAC> hello` on the other. Repeat in reverse.
+2. Start messenger on both PCs. Verify names appear, then exchange text both ways.
+3. Close/reopen one app; verify offline/online state and retained conversation.
+   Unplug a cable and allow seven seconds for expiry, then reconnect.
+4. Test a 1400-byte message and simultaneous sends. Larger messages should be
+   rejected with a visible error, not silently truncated.
+5. After the firmware owner enables port three and verifies RAM usage, test all six
+   directed PC pairs and simultaneous discovery. Desktop changes cannot activate
+   the disabled firmware port.
+
+The root README predates this integration; use this file for current desktop
+behavior. Firmware build-source exclusions and hardware faults remain outside the
+Desktop implementation.

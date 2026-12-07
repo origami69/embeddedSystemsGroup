@@ -1,4 +1,5 @@
 #include "gui.h"
+#include "backend.h"
 #include "network_identity.h"
 #include "runtime.h"
 #include <stdio.h>
@@ -7,7 +8,7 @@
 typedef struct {
     GtkApplication *app;
     GtkWidget *chooser, *dropdown;
-    const char *mac, *name;
+    const char *mac, *name, *interface;
     char *computer_name;
     GPtrArray *adapters;
 } Startup;
@@ -16,8 +17,7 @@ static void activate(GtkApplication *app,gpointer data);
 
 static void open_messenger(Startup *startup,const char *mac)
 {
-    /* Connect the raw Ethernet backend and selected adapter here when ready. */
-    Gui *gui=gui_new(startup->app,startup->name ? startup->name : startup->computer_name,mac,NULL,NULL);
+    Gui *gui=backend_open(startup->app,startup->name ? startup->name : startup->computer_name,mac,startup->interface);
     if (gui) gui_present(gui);
 }
 
@@ -84,7 +84,7 @@ static void activate(GtkApplication *app,gpointer data)
     Startup *startup=data;
     GtkWindow *window=gtk_application_get_active_window(app);
     if (window) { gtk_window_present(window); return; }
-    if (startup->mac) { open_messenger(startup,startup->mac); return; }
+    if (startup->mac || startup->interface) { open_messenger(startup,startup->mac); return; }
     g_clear_pointer(&startup->adapters,g_ptr_array_unref);
     GError *error=NULL;
     startup->adapters=network_adapters(&error);
@@ -114,10 +114,11 @@ int main(int argc,char **argv)
     gboolean list=FALSE;
     for (int i=1;i<argc;i++) {
         if (!strcmp(argv[i],"--mac") && i+1<argc) startup.mac=argv[++i];
+        else if (!strcmp(argv[i],"--interface") && i+1<argc) startup.interface=argv[++i];
         else if (!strcmp(argv[i],"--name") && i+1<argc) startup.name=argv[++i];
         else if (!strcmp(argv[i],"--list-adapters")) list=TRUE;
         else if (!strcmp(argv[i],"--help")) {
-            printf("Usage: %s [--mac XX:XX:XX:XX:XX:XX] [--name NAME] [--list-adapters]\n",argv[0]);
+            printf("Usage: %s [--interface PCAP_DEVICE] [--mac XX:XX:XX:XX:XX:XX] [--name NAME] [--list-adapters]\n",argv[0]);
             return 0;
         } else goto usage;
     }
@@ -151,6 +152,6 @@ int main(int argc,char **argv)
     g_free(startup.computer_name);
     return status;
 usage:
-    fprintf(stderr,"Usage: %s [--mac XX:XX:XX:XX:XX:XX] [--name NAME] [--list-adapters]\n",argv[0]);
+    fprintf(stderr,"Usage: %s [--interface PCAP_DEVICE] [--mac XX:XX:XX:XX:XX:XX] [--name NAME] [--list-adapters]\n",argv[0]);
     return 1;
 }
