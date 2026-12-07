@@ -310,6 +310,7 @@ int main(void) {
 	  case 0:
 		  if(theState){
 			  resetMacTable();
+			  theState = 0;
 		  }
 		  switchState = 1;
 		  break;
