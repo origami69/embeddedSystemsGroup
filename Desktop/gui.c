@@ -10,13 +10,13 @@ typedef struct {
 } Peer;
 
 struct Gui {
-    GtkWidget *window, *sidebar, *chat, *heading, *detail, *entry, *send_button, *status, *empty, *stack, *demo_receive;
+    GtkWidget *window, *sidebar, *chat, *heading, *detail, *entry, *send_button, *status, *empty, *stack;
     GHashTable *peers;
     Peer *selected;
     char *local_mac;
-    gboolean demo;
     GuiSendFunc send;
     gpointer data;
+    GDestroyNotify cleanup;
 };
 
 char *gui_normalize_mac(const char *mac)
@@ -49,6 +49,7 @@ static void peer_free(gpointer data)
 static void gui_free(gpointer data)
 {
     Gui *g = data;
+    if (g->cleanup) g->cleanup(g->data);
     g_hash_table_unref(g->peers); g_free(g->local_mac); g_free(g);
 }
 void gui_set_status(Gui *g, const char *status)
@@ -75,13 +76,12 @@ static void refresh(Gui *g)
 {
     Peer *p = g->selected;
     gboolean active = p && p->active;
-    gboolean writable = active && (g->demo || g->send);
+    gboolean writable = active && g->send;
     gtk_label_set_text(GTK_LABEL(g->heading),p ? p->name : "Select a conversation");
     char *s = p ? g_strdup_printf("%s  •  %s",p->mac,active ? "Connected" : "Disconnected") : g_strdup("Waiting for devices from the relay");
     gtk_label_set_text(GTK_LABEL(g->detail),s); g_free(s);
     gtk_widget_set_sensitive(g->entry,writable);
     gtk_widget_set_sensitive(g->send_button,writable && *gtk_editable_get_text(GTK_EDITABLE(g->entry)));
-    if (g->demo_receive) gtk_widget_set_sensitive(g->demo_receive,active);
     gtk_entry_set_placeholder_text(GTK_ENTRY(g->entry),!p ? "Select a device" : !active ? "Device offline" : !writable ? "Backend not connected" : "Type a message...");
     gtk_stack_set_visible_child_name(GTK_STACK(g->stack),p && gtk_text_buffer_get_char_count(p->history) ? "chat" : "empty");
     gtk_label_set_text(GTK_LABEL(g->empty),p ? "No messages yet." : "No conversation selected.");
@@ -146,7 +146,7 @@ gboolean gui_update_devices(Gui *g, const Device *devices, gsize count)
         while (g_hash_table_iter_next(&iter,NULL,&value)) update_row(value);
         if (!g->selected && first) gtk_list_box_select_row(GTK_LIST_BOX(g->sidebar),GTK_LIST_BOX_ROW(first->row));
         refresh(g);
-        char *s=g_strdup_printf("%s | %u active peers | %u known peers",g->demo ? "Test mode — no Ethernet traffic" : "Device snapshot received",remote,g_hash_table_size(g->peers));
+        char *s=g_strdup_printf("%s | %u active peers | %u known peers","Device snapshot received",remote,g_hash_table_size(g->peers));
         gui_set_status(g,s); g_free(s);
     }
     for (gsize i=0;i<count;i++) g_free(macs[i]);
@@ -176,58 +176,21 @@ static void send_message(Gui *g)
 {
     Peer *p=g->selected;
     char *message=g_strdup(gtk_editable_get_text(GTK_EDITABLE(g->entry)));
-    if (!p || !p->active || !*g_strstrip(message) || (!g->demo && !g->send)) { g_free(message); return; }
-    if (!g->demo) {
-        GError *error=NULL;
-        if (!g->send(p->mac,message,g->data,&error)) { gui_set_status(g,error ? error->message : "Transmission failed"); g_clear_error(&error); g_free(message); return; }
-    }
-    append_message(g,p,g->demo ? "You (test)" : "You",message);
+    if (!p || !p->active || !*g_strstrip(message) || !g->send) { g_free(message); return; }
+    GError *error=NULL;
+    if (!g->send(p->mac,message,g->data,&error)) { gui_set_status(g,error ? error->message : "Transmission failed"); g_clear_error(&error); g_free(message); return; }
+    append_message(g,p,"You",message);
     gtk_editable_set_text(GTK_EDITABLE(g->entry),"");
-    gui_set_status(g,g->demo ? "Test message logged locally" : "Message submitted to backend"); g_free(message);
+    gui_set_status(g,"Message submitted to backend"); g_free(message);
 }
 static void send_clicked(GtkButton *b,gpointer data) { (void)b; send_message(data); }
 static void entry_activate(GtkEntry *e,gpointer data) { (void)e; send_message(data); }
 static void entry_changed(GtkEditable *e,gpointer data) { (void)e; refresh(data); }
-static void receive_clicked(GtkButton *b,gpointer data) { (void)b; Gui *g=data; if (g->selected && g->selected->active) gui_receive(g,g->selected->mac,"Hello from a simulated peer!"); }
 
-/* Demo controls feed exactly the same snapshot API as the future backend. */
-static const Device test_devices[] = {
-    {"02:00:00:00:00:02","Computer 2"}, {"02:00:00:00:00:03","Computer 3"},
-    {"02:00:00:00:00:04","Computer 4"}, {"02:00:00:00:00:05","Computer 5"}
-};
-typedef struct { Gui *g; GtkWidget *checks[G_N_ELEMENTS(test_devices)]; gboolean updating; } Demo;
-static void demo_changed(GtkCheckButton *button,gpointer data)
-{
-    Demo *d=data; if (d->updating) return;
-    Device active[2]; guint n=0;
-    for (guint i=0;i<G_N_ELEMENTS(test_devices);i++) if (gtk_check_button_get_active(GTK_CHECK_BUTTON(d->checks[i]))) {
-        if (n==2) { d->updating=TRUE; gtk_check_button_set_active(button,FALSE); d->updating=FALSE; gui_set_status(d->g,"Only two remote peers can be connected at once."); return; }
-        active[n++]=test_devices[i];
-    }
-    gui_update_devices(d->g,active,n);
-}
-static GtkWidget *demo_panel(Gui *g)
-{
-    Demo *d=g_new0(Demo,1); d->g=g;
-    GtkWidget *panel=gtk_box_new(GTK_ORIENTATION_VERTICAL,5);
-    g_object_set_data_full(G_OBJECT(panel),"demo",d,g_free);
-    gtk_box_append(GTK_BOX(panel),label("Test connections (maximum two remote peers)"));
-    GtkWidget *row=gtk_box_new(GTK_ORIENTATION_HORIZONTAL,8); gtk_box_append(GTK_BOX(panel),row);
-    for (guint i=0;i<G_N_ELEMENTS(test_devices);i++) {
-        d->checks[i]=gtk_check_button_new_with_label(test_devices[i].name);
-        gtk_check_button_set_active(GTK_CHECK_BUTTON(d->checks[i]),i<2);
-        gtk_box_append(GTK_BOX(row),d->checks[i]);
-    }
-    for (guint i=0;i<G_N_ELEMENTS(test_devices);i++) g_signal_connect(d->checks[i],"toggled",G_CALLBACK(demo_changed),d);
-    g->demo_receive=gtk_button_new_with_label("Simulate incoming message");
-    g_signal_connect(g->demo_receive,"clicked",G_CALLBACK(receive_clicked),g);
-    gtk_box_append(GTK_BOX(panel),g->demo_receive);
-    return panel;
-}
-Gui *gui_new(GtkApplication *app,const char *name,const char *mac,gboolean demo,GuiSendFunc send,gpointer data)
+Gui *gui_new(GtkApplication *app,const char *name,const char *mac,GuiSendFunc send,gpointer data)
 {
     char *normalized=gui_normalize_mac(mac); if (!normalized) return NULL;
-    Gui *g=g_new0(Gui,1); g->local_mac=normalized; g->demo=demo; g->send=send; g->data=data;
+    Gui *g=g_new0(Gui,1); g->local_mac=normalized; g->send=send; g->data=data;
     g->peers=g_hash_table_new_full(g_str_hash,g_str_equal,g_free,peer_free);
     g->window=gtk_application_window_new(app); g_object_set_data_full(G_OBJECT(g->window),"gui",g,gui_free);
     gtk_window_set_title(GTK_WINDOW(g->window),"Ethernet Messenger"); gtk_window_set_default_size(GTK_WINDOW(g->window),860,650);
@@ -292,11 +255,11 @@ Gui *gui_new(GtkApplication *app,const char *name,const char *mac,gboolean demo,
     GtkWidget *compose=gtk_box_new(GTK_ORIENTATION_HORIZONTAL,8); margins(compose,14); gtk_box_append(GTK_BOX(right),compose);
     g->entry=gtk_entry_new(); gtk_widget_set_hexpand(g->entry,TRUE); gtk_box_append(GTK_BOX(compose),g->entry);
     g->send_button=gtk_button_new_with_label("Send"); gtk_widget_add_css_class(g->send_button,"suggested-action"); gtk_box_append(GTK_BOX(compose),g->send_button);
-    if (demo) { GtkWidget *panel=demo_panel(g); margins(panel,12); gtk_box_append(GTK_BOX(root),gtk_separator_new(GTK_ORIENTATION_HORIZONTAL)); gtk_box_append(GTK_BOX(root),panel); }
     gtk_box_append(GTK_BOX(root),gtk_separator_new(GTK_ORIENTATION_HORIZONTAL));
-    g->status=label(demo ? "Test mode" : "Waiting for relay — backend not connected"); margins(g->status,12); gtk_widget_add_css_class(g->status,"dim-label"); gtk_box_append(GTK_BOX(root),g->status);
+    g->status=label("Waiting for relay — backend not connected"); margins(g->status,12); gtk_widget_add_css_class(g->status,"dim-label"); gtk_box_append(GTK_BOX(root),g->status);
     g_signal_connect(g->sidebar,"row-selected",G_CALLBACK(selection_changed),g); g_signal_connect(g->entry,"changed",G_CALLBACK(entry_changed),g); g_signal_connect(g->entry,"activate",G_CALLBACK(entry_activate),g); g_signal_connect(g->send_button,"clicked",G_CALLBACK(send_clicked),g);
-    if (demo) gui_update_devices(g,test_devices,2); else refresh(g);
+    refresh(g);
     return g;
 }
 void gui_present(Gui *g) { gtk_window_present(GTK_WINDOW(g->window)); }
+void gui_set_backend_cleanup(Gui *g,GDestroyNotify cleanup) { g->cleanup=cleanup; }
