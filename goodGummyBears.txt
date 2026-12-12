@@ -1,0 +1,6 @@
+getSn_CR(0)	whether the W5500 has accepted the previous command
+getSn_IR(0)	whether ethernet transmission completed or timed out
+getSn_TX_FSR(0)	whether enough TX buffer space is available
+getSn_RX_RSR(0)	wow much received data is waiting in the W5500
+getSn_TX_RD(0)	TX read pointer
+getSn_TX_WR(0)	TX write pointer
